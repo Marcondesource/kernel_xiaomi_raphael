@@ -14,6 +14,12 @@
 /dts-v1/;
 /plugin/;
 
+/ {
+	model = "RAPHAEL";
+	compatible = "qcom,sm8150-cdp", "qcom,sm8150", "qcom,cdp";
+	qcom,board-id = <40 0>;
+};
+
 #include <dt-bindings/clock/qcom,gcc-sm8150.h>
 #include <dt-bindings/clock/qcom,camcc-sm8150.h>
 #include <dt-bindings/clock/qcom,rpmh.h>
@@ -21,9 +27,3 @@
 
 #include "xiaomi/overlay/raphael/raphael-sm8150.dtsi"
 #include "xiaomi/overlay/raphael/raphael-audio-overlay.dtsi"
-
-/ {
-	model = "RAPHAEL";
-	compatible = "qcom,sm8150-cdp", "qcom,sm8150", "qcom,cdp";
-	qcom,board-id = <40 0>;
-};

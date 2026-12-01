@@ -34,6 +34,10 @@ extern void yyerror(char const *s);
 
 extern struct dt_info *parser_output;
 extern bool treesource_error;
+
+/* Set once a /plugin/ header has been parsed; unknown references then
+ * become overlay fragments instead of being reported as errors. */
+static bool parser_in_plugin;
 %}
 
 %union {
@@ -121,6 +125,7 @@ header:
 	| DT_V1 ';' DT_PLUGIN ';'
 		{
 			$$ = DTSF_V1 | DTSF_PLUGIN;
+			parser_in_plugin = true;
 		}
 	;
 
@@ -184,6 +189,8 @@ devicetree:
 
 			if (target)
 				merge_nodes(target, $3);
+			else if (parser_in_plugin)
+				add_orphan_node($1, $3, $2);
 			else
 				ERROR(&@2, "Label or path %s not found", $2);
 			$$ = $1;
