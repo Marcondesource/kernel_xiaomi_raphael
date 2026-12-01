@@ -1,0 +1,125 @@
+name: Build Kernel
+
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: 'Kernel branch'
+        required: true
+        type: string
+        default: '13.0'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-kernel-${{ inputs.branch }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 180
+
+    steps:
+      - name: Resolve branch and zip name
+        id: vars
+        run: |
+          if [ "${{ inputs.branch }}" = "13.0" ]; then
+            echo "zip_suffix=Kona-raphael" >> "$GITHUB_OUTPUT"
+          else
+            echo "zip_suffix=raphael" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install required packages
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y \
+            build-essential bc flex bison libssl-dev libelf-dev libncurses-dev \
+            zstd dwarves cpio python-is-python3 device-tree-compiler curl zip \
+            gcc-arm-linux-gnueabi gcc-aarch64-linux-gnu
+
+      - name: libtinfo5 (ProtonClang precisa)
+        run: sudo apt-get install -y libtinfo5
+
+      - name: Checkout Kernel
+        run: |
+          git clone --depth=1 --single-branch \
+            -b "${{ inputs.branch }}" \
+            https://github.com/Marcondesource/kernel_xiaomi_raphael kernel
+
+      - name: Setup ProtonClang
+        uses: actions/checkout@v4
+        with:
+          repository: kdrag0n/proton-clang
+          path: clang
+          lfs: true
+          fetch-depth: 1
+
+      - name: Set Environment Path
+        run: echo "$GITHUB_WORKSPACE/clang/bin" >> "$GITHUB_PATH"
+
+      - name: Generate defconfig
+        working-directory: kernel
+        run: |
+          mkdir -p out
+          make O=out ARCH=arm64 CC=clang HOSTCC=clang HOSTCXX=clang++ \
+            LLVM=1 LLVM_IAS=1 \
+            CROSS_COMPILE=aarch64-linux-gnu- CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
+            raphael_defconfig
+          make O=out ARCH=arm64 CC=clang HOSTCC=clang HOSTCXX=clang++ \
+            LLVM=1 LLVM_IAS=1 \
+            CROSS_COMPILE=aarch64-linux-gnu- CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
+            olddefconfig
+
+      - name: Build Kernel
+        working-directory: kernel
+        run: |
+          set -o pipefail
+          make -j"$(nproc --all)" O=out ARCH=arm64 CC=clang HOSTCC=clang HOSTCXX=clang++ \
+            LLVM=1 LLVM_IAS=1 \
+            CROSS_COMPILE=aarch64-linux-gnu- CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
+            Image.gz dtbo.img 2>&1 | tee ../build.log
+
+      - name: Collect outputs
+        working-directory: kernel
+        run: |
+          ls -lh out/arch/arm64/boot/Image.gz out/arch/arm64/boot/dtbo.img
+          echo "--- dtbs ---"
+          find out/arch/arm64/boot/dts -name '*.dtb' | sort
+
+      - name: Prepare AnyKernel3
+        run: |
+          mkdir -p output
+          git clone --depth=1 https://github.com/Marcondesource/AnyKernel3.git AnyKernel3
+          cp kernel/out/arch/arm64/boot/Image.gz AnyKernel3/Image.gz
+          find kernel/out/arch/arm64/boot/dts -name '*.dtb' | sort | xargs cat > AnyKernel3/dtb
+          cp kernel/out/arch/arm64/boot/dtbo.img AnyKernel3/dtbo.img
+          ls -lh AnyKernel3/Image.gz AnyKernel3/dtb AnyKernel3/dtbo.img
+          cd AnyKernel3
+          zip -r9 "../output/AnyKernel3-${{ steps.vars.outputs.zip_suffix }}-${{ github.run_number }}.zip" . \
+            -x ".git/*" ".github/*" "README.md" "*.zip"
+
+      - name: Upload build log (falha)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log-${{ github.run_number }}
+          path: build.log
+          if-no-files-found: ignore
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: kernel-${{ github.run_number }}
+          name: Ayanami Kernel - Run ${{ github.run_number }}
+          body: |
+            Device: Raphael
+            Branch: ${{ inputs.branch }}
+            Kernel: Ayanami
+            Compiler: Proton Clang
+            Build #${{ github.run_number }}
+          files: |
+            output/AnyKernel3-${{ steps.vars.outputs.zip_suffix }}-${{ github.run_number }}.zip
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
